@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Run {{ run.id }} · Market data watchdog{% endblock %}
+{% block body %}
+<a href="/" class="small back">← Dashboard</a>
+<div class="top">
+  <div><h1>Run #{{ run.id }} · {{ {"live":"Live feed","replay_clean":"Clean replay","injection":"Fault injection"}[run.mode] }}</h1>
+    <div class="mut small">{{ run.symbol }} · started {{ run.started_at|dt }} UTC{% if run.mode == "injection" %} · seed {{ run.meta.seed }}{% endif %}</div></div>
+  <div class="status">
+    <span class="pill">{{ "{:,}".format(run.trades) }} trades</span>
+    <span class="pill {{ 'good' if total == 0 }}">{{ total }} incident{{ "s" if total != 1 }}</span>
+    <span class="pill">reviewed precision <b>{{ "%.1f"|format(prec_rev*100) + "%" if prec_rev is not none else "-" }}</b> · {{ rejected }} rejected</span>
+  </div>
+</div>
+
+{% if score %}
+<div class="tiles" style="margin-top:16px">
+  <div class="tile"><div class="n">{{ "%.1f"|format(score.precision*100) }}<small>%</small></div><div class="l">Precision<br>{{ score.explained }} of {{ score.detections }} explained</div></div>
+  <div class="tile"><div class="n">{{ "%.1f"|format(score.recall*100) }}<small>%</small></div><div class="l">Recall</div></div>
+  <div class="tile"><div class="n">{{ "{:,.0f}".format(score.mean_delay_ms) }}<small>ms</small></div><div class="l">Mean delay<br>median {{ "{:,.0f}".format(score.median_delay_ms) }} ms</div></div>
+  <div class="tile"><div class="n">{{ score.faults }}</div><div class="l">Faults injected</div></div>
+</div>{% endif %}
+
+<h2>Price path<span class="aside">incidents drawn at their event time, not their detection time</span></h2>
+<div class="card chartcard">
+{% if chart %}
+<svg viewBox="0 0 {{ chart.W }} {{ chart.H }}" width="100%" role="img" aria-label="Price path with incidents marked">
+  {% for t in chart.yt %}<line x1="{{ chart.L }}" x2="{{ chart.W - chart.R }}" y1="{{ t.y }}" y2="{{ t.y }}" class="grid" stroke-width="1"/>
+  <text x="{{ chart.L - 8 }}" y="{{ t.y + 4 }}" text-anchor="end">{{ t.label }}</text>{% endfor %}
+  {% for t in chart.xt %}<text x="{{ t.x }}" y="{{ chart.H - 14 }}" text-anchor="middle">{{ t.label }}</text>{% endfor %}
+  <text x="{{ chart.W - chart.R }}" y="{{ chart.H - 1 }}" text-anchor="end">exchange time, UTC</text>
+  <polyline points="{{ chart.pts }}" fill="none" stroke="var(--fg)" stroke-width="1.5" stroke-linejoin="round" opacity=".95"/>
+  {% for m in chart.marks %}<a href="#i{{ m.id }}"><line x1="{{ m.x }}" x2="{{ m.x }}" y1="{{ chart.T }}" y2="{{ chart.H - chart.B }}" stroke="{{ COLORS[m.code] }}" stroke-width="1.5" stroke-dasharray="4 3" opacity=".85"/>
+  <circle cx="{{ m.x }}" cy="{{ m.y }}" r="5.5" fill="{{ COLORS[m.code] }}" stroke="var(--card)" stroke-width="1.5"><title>#{{ m.id }} {{ m.code }}</title></circle></a>{% endfor %}
+</svg>
+{% else %}<div class="mut empty">Not enough trades saved yet to draw a path.</div>{% endif %}
+</div>
+{% if flow_chart %}
+<h2>Trade flow<span class="aside">trades per second{% if flow_chart.width_s > 1 %} (averaged over {{ flow_chart.width_s }} s buckets){% endif %} · a dip is missing trades, a flat gap is silence</span></h2>
+<div class="card chartcard">
+<svg viewBox="0 0 {{ flow_chart.W }} {{ flow_chart.H }}" width="100%" role="img" aria-label="Trades per second with incidents marked">
+  {% for t in flow_chart.yt %}<line x1="{{ flow_chart.L }}" x2="{{ flow_chart.W - flow_chart.R }}" y1="{{ t.y }}" y2="{{ t.y }}" class="grid" stroke-width="1"/>
+  <text x="{{ flow_chart.L - 8 }}" y="{{ t.y + 4 }}" text-anchor="end">{{ t.label }}</text>{% endfor %}
+  <path d="{{ flow_chart.d }}" fill="var(--blue)" opacity=".9"/>
+  {% for m in flow_chart.marks %}<a href="#i{{ m.id }}"><line x1="{{ m.x }}" x2="{{ m.x }}" y1="{{ flow_chart.T }}" y2="{{ flow_chart.H - flow_chart.B }}" stroke="{{ COLORS[m.code] }}" stroke-width="1.5" stroke-dasharray="4 3" opacity=".8"><title>#{{ m.id }} {{ m.code }}</title></line></a>{% endfor %}
+</svg></div>
+{% endif %}
+<div class="legend" style="margin-top:10px">{% for code, n in counts.items() %}<span class="pill {{ 'zero' if n == 0 }}"><span class="dot" style="background:{{ COLORS[code] }};margin:0"></span>{{ code }} <b>{{ n }}</b></span>{% endfor %}</div>
+
+<h2>Incidents{% if truncated %}<span class="aside">showing the first {{ page_limit }} by event time of {{ total }}</span>{% endif %}</h2>
+<div class="tablewrap"><table><thead><tr><th>Detected (UTC)</th><th>Rule</th><th>Event time</th><th class="num">Delay</th><th>Evidence</th><th class="num">Folded</th><th>Review</th></tr></thead><tbody>
+{% for i in incs %}<tr id="i{{ i.id }}"><td>{{ i.detected_at|ts }}</td>
+<td><span class="code"><span class="dot" style="background:{{ COLORS[i.code] }}"></span>{{ i.code }}</span>
+  <div class="small"><span class="sev-{{ i.severity }}">{{ i.severity }}</span> <span class="mut">· #{{ i.id }}{% if score %} · {% if explained_by[i.id] %}fault {{ explained_by[i.id] }}{% else %}<b style="color:var(--bad)">unexplained</b>{% endif %}{% endif %}</span></div></td>
+<td>{{ i.event_time|ts }}</td><td class="num">{{ "{:,}".format(i.delay_ms) }} ms</td><td>{{ i.evidence|chips }}</td><td class="num">{{ i.suppressed }}</td>
+<td class="review"><span class="pill {{ 'good' if i.status == 'accepted' else 'bad' if i.status == 'rejected' }}">{{ i.status }}</span><div style="margin-top:6px">
+ <form method="post" action="/incidents/{{ i.id }}/accepted"><button class="ok">Accept</button></form>
+ <form method="post" action="/incidents/{{ i.id }}/rejected"><button class="no">Reject</button></form></div></td></tr>
+{% else %}<tr><td colspan="7" class="empty"><div class="zero">0 incidents</div><div class="mut">Nothing was flagged on {{ "{:,}".format(run.trades) }} trades.</div></td></tr>{% endfor %}</tbody></table></div>
+
+{% if cases %}
+<h2>Per-fault results<span class="aside">a fault is caught only when its own rule fired; id-gap detections a stale window or reorder leaves behind are listed beside it</span></h2>
+<div class="tablewrap"><table><thead><tr><th>#</th><th>Fault</th><th>Parameters</th><th>Id window</th><th>Caught</th><th class="num">Delay</th><th>Detections</th></tr></thead><tbody>
+{% for c in cases %}<tr><td>{{ loop.index }}</td><td style="text-transform:capitalize;font-weight:600">{{ c.kind }}</td><td>{{ c.params|chips }}</td>
+<td><span class="kv">{{ c.id_lo }} – {{ c.id_hi }}</span></td>
+<td><span class="pill {{ 'good' if c.caught else 'bad' }}">{{ "yes" if c.caught else "NO" }}</span></td>
+<td class="num">{{ "{:,} ms".format(c.delay_ms) if c.delay_ms is not none else "-" }}</td>
+<td>{% for d in c.detections %}<span class="kv"><i>#{{ d.id }}</i>{{ d.code }} · {{ d.delay_ms }} ms</span>{% endfor %}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+{% endblock %}

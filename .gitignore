@@ -1,0 +1,10 @@
+.venv/
+.env
+__pycache__/
+*.pyc
+.DS_Store
+*.pem
+data/live_*.jsonl
+data/*.tmp
+Instinct Files.html
+Instinct Files_files/

@@ -1,0 +1,15 @@
+[Unit]
+Description=Market data watchdog app
+After=watchdog-db.service network-online.target
+Requires=watchdog-db.service
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/market-data-watchdog
+EnvironmentFile=/home/ubuntu/market-data-watchdog/.env
+ExecStart=/home/ubuntu/market-data-watchdog/.venv/bin/python /home/ubuntu/market-data-watchdog/run.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

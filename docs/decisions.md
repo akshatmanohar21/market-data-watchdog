@@ -1,0 +1,81 @@
+# Decisions log
+
+Running notes on why things are the way they are. Newest at the bottom. One short entry per decision.
+
+**How to use it:** add an entry whenever you pick a dependency, change the schema or a rule, or choose something where `SPEC.md` was silent. Don't rewrite old entries. If you change your mind, add a new entry that says so and mark the old one `(replaced by #N)`.
+
+Format: `## N. Title` then a few lines: what, why, and anything it costs.
+
+---
+
+## 1. Postgres on host port 5433, not 5432
+The brief's compose file publishes 5432. Another project's database already holds 127.0.0.1:5432 on this machine, so the watchdog's would not start. Moved to 5433 in `docker-compose.yml`, `.env.example` and the config default. Costs: anyone following the brief literally will see 5433 and need to know why. The container's internal port is unchanged.
+
+## 2. Python 3.11, not the system 3.9
+The brief asks for 3.10+. The system Python is 3.9.6, so the venv is built with Homebrew's 3.11. The code uses nothing newer than 3.10.
+
+## 3. psycopg 3 as the Postgres driver
+The brief's dependency list names FastAPI, uvicorn, Jinja2 and websockets but no database driver, and one is unavoidable. `psycopg[binary]` 3, synchronous, plain SQL. No connection pool package: web requests open a connection each (cheap on localhost) and each run has its own.
+
+## 4. Trade deduplication: database is the authority live, memory elsewhere
+The brief's `trades` table has no `run_id`, and its primary key is `(symbol, trade_id)`. Replaying the same recording in several runs through that table would mark every trade a duplicate on the second replay. So only the live path writes `trades` and takes the duplicate answer from `INSERT ... ON CONFLICT DO NOTHING RETURNING`. Replay runs (clean and injection) use an in-memory set of recent ids (20,000) in the detector for the same rule. Both paths raise the same incident.
+
+## 5. "Caught" requires the fault's own rule
+The brief says a fault is caught if any detection with a code in its expected set matches. A stale window and a reorder both also leave an id gap, so a missed STALE_FEED or OUT_OF_ORDER could hide behind MISSING_TRADES and still count. Changed to: caught only when a matching detection carries the fault's primary code. The id-gap detections still count as explained for precision and are listed in the per-fault table. Stricter than the brief, so scores can only be lower, never flattered.
+
+## 6. Cooldown and rate limit run on exchange time
+The cooldown (120 s) and rate limit (6 per rule per 5 min) compare `detected_at` (exchange clock), not wall time. A replay runs in a second and a wall-clock cooldown would never trigger; this way a replay and a live run behave identically.
+
+## 7. A repeat inside the cooldown creates no new incident row
+The brief says repeats are folded into the row instead of paging, and its first-run numbers (3 incidents, 3 alerts, 1 suppressed) imply the same. So a repeat increments `suppressed` on the original incident and writes an alert row with status `suppressed` pointing at it. Costs: the original row's `detected_at` is never the repeat's time; the alert log is where repeats are visible.
+
+## 8. Rate-limited incidents are still stored
+Past 6 sent alerts for a rule in 5 minutes the incident row is still created (it is real data and the report should show it); only its alert is written as `suppressed` with reason `rate limit`.
+
+## 9. Severity map
+Brief says high/medium/low but not which rule gets which. MISSING_TRADES, STALE_FEED and PRICE_SPIKE high; OUT_OF_ORDER and VOLUME_SPIKE medium; DUPLICATE_TRADE low (the second copy was absorbed, nothing changed). Changing it means a new entry here.
+
+## 10. Spike rules wait for 50 trades and ignore late trades
+Price and volume rules need a rolling median. They only fire once 50 trades are in the window, and only on in-order trades (an out-of-order trade is not a "current" price). The window clears at a feed boundary so a long disconnect cannot look like a price jump. The brief gives the window (200) but not the warm-up.
+
+## 11. Injector placement: spacing and sub-seed retry
+Brief says "spread across the stream" without a method. Faults are placed one after another after the first 120 trades, at least 45 clean trades apart, with the remaining slack drawn at random. The stale span depends on how busy the market was, which a greedy placement can misestimate. For about a third of seeds (684 of 2,000) that raised "recording too short" and the Inject button returned a 500. Fixed by retrying with derived sub-seeds (`seed:0`, `seed:1`, ...) up to 200 times; each seed is still deterministic. 0 of 2,000 seeds fail now. Costs: a seed's result depends on the retry that fit, not only on the seed.
+
+## 12. The run report caps the incident table at 500 rows
+Criterion 4 wants the incident page to use the brief's two indexes. The brief has no `run_id` index, so an uncapped `WHERE run_id = ? ORDER BY event_time` seq-scans once there is data. With `LIMIT 501` the planner walks `incidents_event_time_idx`; checked with `EXPLAIN` on 100,000 synthetic rows, as was the per-code query on `incidents_code_idx`. Counts on the page come from a separate grouped query, and a note shows when the table is truncated. No `(run_id, event_time)` index was added, because the brief lists the indexes.
+
+## 13. Extra columns on `runs`: `series`, `meta`, `flow`
+The price path needs a price series for replay runs, which do not write `trades` (see #4). Rather than add a table, `runs.series` holds a downsampled `[ts_ms, price]` list (at most about 1,200 points; every second point is dropped and the stride doubles when it grows). `runs.flow` holds trades per time bucket the same way. `runs.meta` holds the seed and source. The scoring ground truth sits in `scores.cases`, so a score can be re-read without re-injecting.
+
+## 14. One live run per process start
+Each `python run.py` creates a new `live` run. Old ones stay and show in the run list. Simple and honest (each run is one contiguous stretch of feed), but the list grows with restarts. No pruning (out of scope).
+
+## 15. Two precision figures on the dashboard
+Brief says precision is computed from the injection run and also that rejections reduce the figure shown. The tile shows precision against ground truth as the headline and, beneath it, reviewed precision `(incidents - rejected) / incidents` with the rejected count. Only the second moves when a person rejects. Costs: two numbers where the brief says "four numbers, no decoration".
+
+## 16. Binds 0.0.0.0
+The brief's deployment steps curl the app from outside the box, which needs a non-loopback bind. The dashboard has no authentication, so the README says to keep it behind the firewall. If you run it on a laptop on shared Wi-Fi, anyone on the network can press Inject or reject incidents.
+
+## 17. The REST fallback is not wired in
+The brief names `https://data-api.binance.vision/api/v3/trades?symbol=BTCUSDT&limit=1000` as a fallback but its list of what gets built has no fallback behaviour. The URL is in `app/config.py`; nothing calls it. If the websocket is blocked the live run shows "not connected" and keeps retrying with backoff. Wiring it would mean polling and deduping against ids; a new entry first.
+
+## 18. Review controls are plain POST links with no body
+`POST /incidents/{id}/{accepted|rejected|open}` carries everything in the path, so no form parsing (and no `python-multipart` dependency) is needed. Redirect (303) back to the run, anchored on the row.
+
+## 19. Recording: 95 seconds, temp file then rename
+Brief says at least 90 seconds. 95 s gave 2,981 trades on the day (the first sample had 1,786 in 90 s; the market was busier). The recording is written to `*.tmp` and renamed only when complete, so an interrupted first run cannot leave a truncated file that every later run would trust.
+
+## 20. The stale tick uses a monotonic clock, and fires once per silence
+The brief says every rule uses trade time, but the live tick necessarily measures real silence. It uses `time.monotonic()` (immune to clock changes) and sets a flag so the next trade does not raise a second STALE_FEED for the same silence. Event time of that incident is the last trade's `T`; detected time is that plus the measured silence.
+
+## 21. Trade-flow graphs (added after the first build)
+Not in the brief. Trades per second as bars: a rolling 5-minute graph on the dashboard (held in memory, not stored) and one per run on the same time axis as the price path with the same incident markers (`runs.flow`, see #13). Reason: a missing run shows as a dip and a stale window as a flat gap, which makes the detectors' inputs visible. Existing runs were backfilled from the recording and, for one live run, the `trades` table.
+
+## 22. Dark high-contrast theme (added after the first build)
+A permanent dark palette modelled on GitHub's Dark High Contrast, in CSS variables in `templates/base.html`; the six rule colours were brightened for black. It no longer follows the system colour scheme.
+
+## 23. "Alerts sent" means a row and a log line
+There is no notification channel (and the brief allows none that costs money). A sent alert is a row in `alerts` and a line printed by the process. Don't describe it as paging anyone.
+
+## 24. No committed test suite
+Verification was by running the app and one-off scripts that were not kept (listed in `docs/ARCHITECTURE.md`). A `tests/` directory covering the cooldown, rate limit, boundary and injector placement is the obvious next step; not built.
