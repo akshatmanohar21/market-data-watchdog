@@ -23,6 +23,7 @@ market-data-watchdog/
   README.md
   run.py                  # the one command (also generates REVIEW_TOKEN into .env if blank)
   reseed.py               # clear runs, incidents, alerts, scores, reviews; re-seed
+  deploy/trim.sh          # optional, host cron: delete old trades rows, cut the live log
   requirements.txt
   docker-compose.yml      # postgres:16 on 127.0.0.1:5433, named volume, healthcheck
   .env.example            # DATABASE_URL, PORT, SYMBOL (local defaults only)

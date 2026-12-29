@@ -8,3 +8,4 @@ data/live_*.jsonl
 data/*.tmp
 Instinct Files.html
 Instinct Files_files/
+data/trim.log

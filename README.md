@@ -123,6 +123,19 @@ Postgres is published on `127.0.0.1:5433` so it cannot collide with another loca
 
 The project runs on a small Ubuntu server on port 8078, with only that port open. `deploy/deploy.sh <ip> <key.pem>` copies it over SSH, installs Docker and the virtualenv, and starts two systemd units (database, app). The firewall rule for 8078 is added in the Lightsail console. The database is bound to loopback and is not reachable from outside.
 
+## Keeping disk use bounded
+
+The live feed adds roughly 26 trades per second on average (about 0.5 GB a day between the `trades` table and the live log file, more on busy days). `deploy/trim.sh` deletes `trades` rows older than 3 days and cuts `data/live_btcusdt.jsonl` to its last 200,000 lines. It touches nothing else (not runs, incidents, alerts, scores, the schema or the recording) and rejects unsafe arguments (days below 1). The app never calls it.
+
+Try it by hand on the server, then schedule it every 30 minutes from the host's cron (not from the app):
+
+```
+cd ~/market-data-watchdog && deploy/trim.sh          # or: deploy/trim.sh <days> <keep_lines>
+( crontab -l 2>/dev/null | grep -v 'deploy/trim.sh'; echo '*/30 * * * * /home/ubuntu/market-data-watchdog/deploy/trim.sh >> /home/ubuntu/market-data-watchdog/data/trim.log 2>&1' ) | crontab -
+```
+
+Remove the schedule: `crontab -l | grep -v 'deploy/trim.sh' | crontab -`. Check it ran: `tail -3 ~/market-data-watchdog/data/trim.log`. Nothing in the app reads old `trades` rows (price paths and flow graphs come from `runs.series` and `runs.flow`), so the only thing lost past the cutoff is catching a duplicate of a trade older than the cutoff. `deploy/deploy.sh` copies the script but does not install the schedule.
+
 ## Limitations
 
 - One symbol, one venue (BTCUSDT on Binance). Multi-venue arbitration is not built.
@@ -132,6 +145,6 @@ The project runs on a small Ubuntu server on port 8078, with only that port open
 - Silence detection delay is bounded below by the 5 s threshold: you cannot notice a silence before it has lasted that long.
 - A live run only reports the minutes it ran. A quiet half hour proves the detector was quiet, not that it is correct.
 - "Alerts sent" means a row in `alerts` and a line in the process log. Nothing pages anyone outside the process.
-- Only the review actions are token-gated. The dashboard is otherwise open, **Inject and score is not gated**, and there is no HTTPS, so the token is sent in clear. No retention or partitioning. One Postgres instance.
+- Only the review actions are token-gated. The dashboard is otherwise open, **Inject and score is not gated**, and there is no HTTPS, so the token is sent in clear. No retention for `runs`, `incidents` or `alerts`, and no partitioning (the `trades` table and live log are trimmed by the optional `deploy/trim.sh`). One Postgres instance.
 - The REST fallback URL is in `app/config.py` but not wired in.
 - There is no committed automated test suite; see `docs/ARCHITECTURE.md` for what was checked and how.

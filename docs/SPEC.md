@@ -239,7 +239,7 @@ All pages are server-rendered Jinja, dark high-contrast theme, no JavaScript. Th
 - More than one symbol or venue; multi-venue arbitration.
 - Users, roles, or any authentication beyond the single shared review token.
 - Real notification channels (email, chat, pager).
-- Partitioning, retention, or any pruning of old runs.
+- Partitioning, or any pruning of old runs, incidents or alerts. (`deploy/trim.sh` trims only the `trades` table and the live log, by hand or host cron; the app never does.)
 - Calibrating thresholds beyond the measured sample.
 - Any prediction, forecasting or learned component.
 - JavaScript, a chart library, or a build step.

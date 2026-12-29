@@ -43,6 +43,11 @@ The build is done when **all** of these hold, checked by running the app (not by
 - [ ] Same checks against the deployed server after redeploying. *(Not yet done.)*
 - [ ] `/inject` is not gated. *(Known gap, see decisions #26.)*
 
+## Retention
+- [x] `deploy/trim.sh` deletes `trades` rows older than the cutoff and keeps newer ones (checked with planted rows at 10, 4 and 2 days: 8 deleted, the two 2-day rows kept), changes no other table, and refuses days below 1 and keep_lines below 1000.
+- [x] The log trim keeps the newest lines and loses none written by the running app during the trim (checked on a scratch file with a concurrent writer: 0 malformed lines, all 300 concurrent lines present).
+- [ ] Installed in cron on the server and seen to run. *(Not yet installed.)*
+
 ## Score explanation
 - [x] The run page prints, beside the precision figure, why N faults give M detections, with the run's secondary and unexplained counts.
 - [x] The mean delay is labelled stale-weighted, shown with and without STALE_FEED, with per-rule delays under the tiles; the dashboard carries the same.
