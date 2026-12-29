@@ -54,7 +54,7 @@ Each `python run.py` creates a new `live` run. Old ones stay and show in the run
 Brief says precision is computed from the injection run and also that rejections reduce the figure shown. The tile shows precision against ground truth as the headline and, beneath it, reviewed precision `(incidents - rejected) / incidents` with the rejected count. Only the second moves when a person rejects. Costs: two numbers where the brief says "four numbers, no decoration".
 
 ## 16. Binds 0.0.0.0
-The brief's deployment steps curl the app from outside the box, which needs a non-loopback bind. The dashboard has no authentication, so the README says to keep it behind the firewall. If you run it on a laptop on shared Wi-Fi, anyone on the network can press Inject or reject incidents.
+The brief's deployment steps curl the app from outside the box, which needs a non-loopback bind. Review actions are token-gated (#25) but the rest of the dashboard is not, so keep it behind the firewall. If you run it on a laptop on shared Wi-Fi, anyone on the network can press Inject or reject incidents.
 
 ## 17. The REST fallback is not wired in
 The brief names `https://data-api.binance.vision/api/v3/trades?symbol=BTCUSDT&limit=1000` as a fallback but its list of what gets built has no fallback behaviour. The URL is in `app/config.py`; nothing calls it. If the websocket is blocked the live run shows "not connected" and keeps retrying with backoff. Wiring it would mean polling and deduping against ids; a new entry first.
@@ -79,3 +79,18 @@ There is no notification channel (and the brief allows none that costs money). A
 
 ## 24. No committed test suite
 Verification was by running the app and one-off scripts that were not kept (listed in `docs/ARCHITECTURE.md`). A `tests/` directory covering the cooldown, rate limit, boundary and injector placement is the obvious next step; not built.
+
+## 25. Review actions are gated by one shared token
+Accept and Reject were open to anyone who could reach the port. They now require `REVIEW_TOKEN` from `.env`, as an `X-Review-Token` header or an HttpOnly, SameSite=Strict cookie set by an Unlock form on the run page (form posts are parsed with the standard library, so no multipart dependency). The cookie holds an HMAC of the token, not the token. If the token is blank, `run.py` generates one into `.env` (mode 600, never printed) so a first run needs no manual step and nothing secret is committed; with no token at all, review is disabled rather than open. Costs: it is a shared password, sent in clear over HTTP, with no per-user identity or audit of who reviewed.
+
+## 26. `/inject` is not gated
+Only the review actions were asked to be gated. Inject and score creates a run and rewrites the headline score, so on a public server anyone can still do that. Extending the same token check to it is one line in `app/web.py`; it would also stop a reviewer pressing the button without the token. Not done without a decision.
+
+## 27. `reseed.py` prints a plan, needs `--confirm`, and clears four tables
+Reviews are the `status` column on incidents, so clearing incidents clears them. Without `--confirm` it prints the target database (password masked), how many runs, incidents (with accepted and rejected counts), alerts and scores it would delete, what it keeps (schema, `trades` row count, recording, live log), and exits 2 having deleted nothing. With `--confirm` it runs `TRUNCATE incidents, alerts, scores, runs RESTART IDENTITY` with the tables listed explicitly and no `CASCADE`, so a table it does not know about cannot be hit; ids restart at 1. The `trades` table and the recording are kept. It then re-seeds the clean replay and the seed-7 injection run so the dashboard has a baseline score. It refuses to delete while the app listens on its port, because the live thread holds a run row it would delete, and nothing calls it on startup. Cost: the earlier live runs and every earlier review are gone from the database. The baseline run's 16 alerts remain in the alert log.
+
+## 28. Score explanation and delay labelling
+Twelve faults give sixteen detections because a stale window and a reordered trade each also leave an id gap (decisions #5 keeps them out of the "caught" test but counts them as explained). The run page now states this with the run's own counts. Mean delay is labelled stale-weighted and shown with the mean without STALE_FEED and per-rule delays, because STALE_FEED's delay is the silence itself and otherwise reads as slow detection.
+
+## 29. Seed 7 now produces a different run
+The sub-seed retry (#11) seeds the generator from `"seed:k"` instead of `seed`, so seed 7 places its faults differently from before the fix: 1,856 trades, mean delay 2,600 ms, median 68 ms, instead of 2,413, 2,094 ms and 0 ms. Quoted numbers in the docs were updated. Any score written down before that change will not reproduce.

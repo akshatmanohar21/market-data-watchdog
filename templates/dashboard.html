@@ -25,9 +25,11 @@
 <div class="tiles">
   <div class="tile"><div class="n">{{ "%.1f"|format(inj.precision*100) }}<small>%</small></div>
     <div class="l">Precision vs ground truth<br>{{ inj.explained }} of {{ inj.detections }} detections explained</div>
+    <div class="sub">{{ inj.detections }} detections from {{ inj.faults }} faults: one fault can own two (<a href="/runs/{{ inj.rid }}">why</a>)</div>
     {% if inj_rev %}<div class="sub">After human review <b>{{ "%.1f"|format(inj_rev.precision*100) if inj_rev.precision is not none else "-" }}%</b><br><span class="mut">{{ inj_rev.rejected }} rejected · {{ inj_rev.accepted }} accepted of {{ inj_rev.n }}</span></div>{% endif %}</div>
   <div class="tile"><div class="n">{{ "%.1f"|format(inj.recall*100) }}<small>%</small></div><div class="l">Recall<br>faults caught by their own rule</div></div>
-  <div class="tile"><div class="n">{{ "{:,.0f}".format(inj.mean_delay_ms) }}<small>ms</small></div><div class="l">Mean detection delay<br>median {{ "{:,.0f}".format(inj.median_delay_ms) }} ms</div></div>
+  <div class="tile"><div class="n">{{ "{:,.0f}".format(inj.mean_delay_ms) }}<small>ms</small></div><div class="l">Mean delay, stale-weighted<br>median {{ "{:,.0f}".format(inj.median_delay_ms) }} ms</div>
+    <div class="sub">without STALE_FEED: <b>{{ "{:,.0f}".format(inj_delay.no_stale) }} ms</b></div></div>
   <div class="tile"><div class="n">{{ inj.faults }}</div><div class="l">Faults injected<br>two of each kind</div></div>
 </div>
 <div class="rules">
@@ -35,6 +37,7 @@
   <span class="v">{{ v.caught }}/{{ v.injected }}</span>
   <span class="d">{{ "{:,.0f} ms mean".format(v.mean_delay_ms) if v.mean_delay_ms is not none else "not caught" }}</span></div>{% endfor %}
 </div>
+<p class="mut small" style="margin:10px 0 0">STALE_FEED can only fire after the feed has been quiet for 5 s, so its delay is the silence itself{% if inj_delay.stale is not none %} ({{ "{:,.0f}".format(inj_delay.stale) }} ms mean){% endif %}, not slow detection. The per-rule delays are above.</p>
 {% else %}<div class="card mut">No injection run yet.</div>{% endif %}
 <form method="post" action="/inject" style="display:flex;gap:12px;align-items:center;margin-top:14px">
   <button class="primary">Inject and score</button><span class="mut small">New seed: replays the recording with 12 freshly planted faults and re-scores.</span></form>

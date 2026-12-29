@@ -9,7 +9,7 @@ Silent screen recording with captions, in this order. Start with `docker compose
 | 0:16 | Click the injection run. The price path with every incident marked at its event time. Then the trade-flow graph under it: the dips are missing trades, the flat gaps are silence. |
 | 0:26 | Find a MISSING_TRADES row. Read the id range and the count from the evidence column. It is exact: ids are sequential, so a jump is proof. |
 | 0:36 | The delay column. Explain it runs from the trade that carried the fault to the trade that revealed it, in exchange time, not from when the process noticed. A stale window's delay is the silence itself. |
-| 0:46 | Accept one incident and reject another. A person judges each one; rejections count against precision. Go back to the dashboard and show the reviewed precision drop. |
+| 0:46 | Unlock review with the token (entered off screen, or cut from the take), then accept one incident and reject another. A person judges each one; rejections count against precision. Go back to the dashboard and show the reviewed precision drop. |
 | 0:58 | Alert log. One alert per incident, repeats folded in as suppressed, rate limited per rule. |
 | 1:08 | Press **Inject and score**. New seed, new faults, new numbers, no hand-waving. |
 | 1:20 | Back to the dashboard. One line on what is next (multi-venue arbitration; a committed test suite). |

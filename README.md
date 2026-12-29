@@ -10,7 +10,7 @@ The thing to judge is not the detection. It is the **measurement**: precision, r
 
 <http://13.207.170.126:8078/> (health check: `/health`)
 
-It runs the same code as this repository on a small cloud server, with the live Binance feed attached. There is no login, so anything you do there (pressing **Inject and score**, accepting or rejecting incidents) is visible to the next person and stays until the demo is reset.
+It runs the same code as this repository on a small cloud server, with the live Binance feed attached. Reading is open. **Accept and Reject need a review token** (see "Reviewing incidents"). **Inject and score is not gated**, so anything done with it is visible to the next person until the demo is reset.
 
 ## The idea in four lines
 
@@ -38,13 +38,49 @@ Every rule uses the exchange trade time, never arrival time, so a slow consumer 
 - **Run report (`/runs/{id}`):** the price path with every incident drawn at its event time, a trades-per-second graph on the same axis, a rule legend with counts, the incident table (detected time, event time, delay, full evidence, accept/reject), and for injection runs a per-fault table.
 - Rejecting an incident lowers the reviewed precision: `(incidents - rejected) / incidents`.
 
+## How to read the score
+
+**Precision: twelve faults can give sixteen detections.** A fault can legitimately own more than one detection. A stale window leaves an id gap behind it, and a trade that is held back out of order leaves a one-id gap where it should have been. Each of those is reported by its own rule (STALE_FEED, OUT_OF_ORDER) **and** by MISSING_TRADES for the gap. Both count as explained. In the seeded run that is 12 detections by each fault's own rule plus 4 secondary ones (2 from stale, 2 from reorder) = 16, with 16 of 16 explained. Only a detection that no fault accounts for lowers precision, and when one appears it is shown as "unexplained" in the incident table. The run page prints this rule, with the counts for that run, next to the precision figure.
+
+**Mean delay is stale-weighted.** The mean is far above the median because STALE_FEED can only fire after the feed has already been quiet for 5 s, so its delay is the silence itself, not slow detection. The score tile is labelled "stale-weighted", shows the mean without STALE_FEED beside it, and the per-rule delays sit under the tiles. In the seeded run: mean 2,600 ms, median 68 ms, mean without STALE_FEED 806 ms, STALE_FEED mean 11,568 ms.
+
+## Reviewing incidents
+
+Accept and Reject are gated by a shared token, `REVIEW_TOKEN`, in `.env`. If it is blank, `python run.py` generates one on first start and writes it to `.env` (permissions 600; it is not printed). Read it with `grep REVIEW_TOKEN .env`. On a run page, enter it under **Unlock review**: it sets an HttpOnly, same-site cookie for 8 hours, and the buttons enable. Scripts can send an `X-Review-Token` header instead. Without the token the buttons are disabled and a direct `POST` returns 403. If the token is empty and cannot be written, review stays disabled.
+
+The token travels over plain HTTP, so on the public server treat it as a shared password, not strong security. See Limitations.
+
+## Clearing the demo for a clean recording
+
+`reseed.py` is run by hand and nothing calls it on startup. First look at what it would do (this deletes nothing, and works while the app is running):
+
+```
+python reseed.py
+```
+
+It prints the target database, how many runs, incidents (with accepted and rejected review decisions), alerts and scores it would delete, and what it keeps. To delete, stop the app and add the confirm flag:
+
+```
+python reseed.py --confirm
+```
+
+It deletes every run, incident (and so every review decision), alert and score, and restarts their numbering at 1. It never drops a table or index, never touches the `trades` table, the recording or the live log, and uses an explicit table list with no `CASCADE`. It then re-seeds the clean replay and one injection run (seed 7) as the baseline. It refuses to delete while the app is listening on its port.
+
+On the server, from your machine (the app is always started again, even if the reseed refuses or fails):
+
+```
+ssh -i ~/.ssh/lightsail-mumbai.pem ubuntu@<ip> 'sudo systemctl stop watchdog-app; cd ~/market-data-watchdog && .venv/bin/python reseed.py --confirm; sudo systemctl start watchdog-app'
+```
+
+Afterwards the dashboard shows: the seed-7 score (precision 100%, 16 of 16 explained, recall 100%, 12 faults, mean delay 2,600 ms, median 68 ms, 806 ms without STALE_FEED); a clean replay #1 with 2,981 trades and 0 incidents; a new live run #3 starting at 0 incidents; and an alert log holding only the baseline run's 16 alerts.
+
 ## Results at build time (29 Dec 2026)
 
 | Run | Trades | Incidents |
 |---|---|---|
 | Clean replay of the recording | 2,981 | 0 |
-| Injection run, seed 7 | 2,413 | 16, all 12 faults caught (precision 100%, mean delay 2,094 ms, median 0 ms) |
-| Live feed, nothing injected, 11 minutes | 24,564 | 7, all VOLUME_SPIKE: genuine prints of $105k-$122k just over the floor |
+| Injection run, seed 7 | 1,856 | 16 detections from 12 faults, all 12 caught (precision 100%, mean delay 2,600 ms, median 68 ms, 806 ms without STALE_FEED) |
+| Live feed, nothing injected, 11 minutes | 24,564 | 7, all VOLUME_SPIKE: genuine prints of $105k-$122k just over the floor (recorded on a local run before the database was cleared for a fresh recording; it is not in the database now) |
 
 Other seeds give other numbers. One seed produced a STALE_FEED that no planted fault explained (a 90-trade drop happened to leave a 5.1 s silence), and the score showed 94.1% precision instead of hiding it.
 
@@ -96,6 +132,6 @@ The project runs on a small Ubuntu server on port 8078, with only that port open
 - Silence detection delay is bounded below by the 5 s threshold: you cannot notice a silence before it has lasted that long.
 - A live run only reports the minutes it ran. A quiet half hour proves the detector was quiet, not that it is correct.
 - "Alerts sent" means a row in `alerts` and a line in the process log. Nothing pages anyone outside the process.
-- No authentication, no HTTPS, no retention or partitioning. One Postgres instance.
+- Only the review actions are token-gated. The dashboard is otherwise open, **Inject and score is not gated**, and there is no HTTPS, so the token is sent in clear. No retention or partitioning. One Postgres instance.
 - The REST fallback URL is in `app/config.py` but not wired in.
 - There is no committed automated test suite; see `docs/ARCHITECTURE.md` for what was checked and how.

@@ -21,7 +21,8 @@ No ORM, no query builder, no migration tool, no JavaScript, no chart library, no
 ```
 market-data-watchdog/
   README.md
-  run.py                  # the one command
+  run.py                  # the one command (also generates REVIEW_TOKEN into .env if blank)
+  reseed.py               # clear runs, incidents, alerts, scores, reviews; re-seed
   requirements.txt
   docker-compose.yml      # postgres:16 on 127.0.0.1:5433, named volume, healthcheck
   .env.example            # DATABASE_URL, PORT, SYMBOL (local defaults only)
@@ -66,6 +67,7 @@ market-data-watchdog/
 
 ## Startup flow (`python run.py`)
 
+0. `ensure_review_token()`: if `REVIEW_TOKEN` is blank, generate one and write it to `.env`.
 1. `wait_for_db(30)`: retry until Postgres accepts a connection or raise.
 2. `init_schema()`: idempotent DDL, safe to run on every start.
 3. `ensure_recording()`: if `data/stream_btcusdt.jsonl` is missing or empty, record 95 s from the live stream to a temp file and rename it.

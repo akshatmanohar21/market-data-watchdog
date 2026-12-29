@@ -1,5 +1,11 @@
+import asyncio
+import hashlib
+import hmac
 import time
+from collections import Counter
 from datetime import datetime, timezone
+from statistics import mean
+from urllib.parse import parse_qs
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import RedirectResponse, JSONResponse
@@ -62,6 +68,43 @@ def bars(buckets, width_s, t0_ms, t1_ms, W, H, L, R, T, B):
     return {"d": "".join(d), "yt": yt, "top": top}
 
 
+def _eq(a, b):
+    return hmac.compare_digest(a.encode(), b.encode())
+
+
+def _cookie_value():
+    return hmac.new(config.REVIEW_TOKEN.encode(), b"review-cookie", hashlib.sha256).hexdigest()
+
+
+def authorised(request: Request):
+    """Review actions need the shared token: as a cookie set by /review/unlock, or an X-Review-Token header."""
+    if not config.REVIEW_TOKEN:
+        return False
+    hdr = request.headers.get("x-review-token")
+    if hdr and _eq(hdr, config.REVIEW_TOKEN):
+        return True
+    c = request.cookies.get("review")
+    return bool(c) and _eq(c, _cookie_value())
+
+
+def delay_breakdown(score):
+    """The mean is dominated by STALE_FEED, whose delay is the silence itself. Show it with and without."""
+    cases = score["cases"]
+    non = [c["delay_ms"] for c in cases if c["caught"] and c["kind"] != "stale"]
+    st = [c["delay_ms"] for c in cases if c["caught"] and c["kind"] == "stale"]
+    return {"mean": score["mean_delay_ms"], "median": score["median_delay_ms"],
+            "no_stale": mean(non) if non else 0, "stale": mean(st) if st else None, "stale_n": len(st)}
+
+
+def precision_note(score):
+    """Why N faults produce more than N detections, with the counts for this run."""
+    extra = Counter()
+    for c in score["cases"]:
+        extra[c["kind"]] += sum(1 for d in c["detections"] if d["code"] != c["primary"])
+    return {"secondary": sum(extra.values()), "by_kind": {k: v for k, v in extra.items() if v},
+            "unexplained": score["detections"] - score["explained"]}
+
+
 @app.get("/health")
 def health():
     L = services.LIVE
@@ -103,7 +146,8 @@ def dashboard(request: Request):
                     t0=datetime.fromtimestamp(start, tz=timezone.utc).strftime("%H:%M:%S"),
                     t1=datetime.fromtimestamp(end, tz=timezone.utc).strftime("%H:%M:%S"))
     return templates.TemplateResponse(request, "dashboard.html", dict(
-        flow=flow, live=L, age=age, inj=inj, inj_rev=inj_rev, runs=runs, alerts=alerts, symbol=config.SYMBOL))
+        flow=flow, live=L, age=age, inj=inj, inj_rev=inj_rev, runs=runs, alerts=alerts, symbol=config.SYMBOL,
+        inj_delay=delay_breakdown(inj) if inj else None, inj_note=precision_note(inj) if inj else None))
 
 
 @app.get("/runs/{run_id}")
@@ -164,11 +208,37 @@ def report(request: Request, run_id: int):
     return templates.TemplateResponse(request, "report.html", dict(
         run=run, incs=incs, chart=chart, flow_chart=flow_chart, counts=counts, score=score, cases=cases,
         explained_by=explained_by, prec_rev=reviewed(total, rejected), rejected=rejected,
-        total=total, truncated=truncated, page_limit=PAGE_LIMIT))
+        total=total, truncated=truncated, page_limit=PAGE_LIMIT,
+        delay=delay_breakdown(score) if score else None, pnote=precision_note(score) if score else None,
+        can_review=authorised(request), review_enabled=bool(config.REVIEW_TOKEN),
+        auth_failed=request.query_params.get("auth") == "failed"))
+
+
+@app.post("/review/unlock")
+async def unlock(request: Request):
+    form = parse_qs((await request.body()).decode("utf-8", "replace"), keep_blank_values=True)
+    token, nxt = form.get("token", [""])[0], form.get("next", ["/"])[0]
+    if not nxt.startswith("/") or nxt.startswith("//"):
+        nxt = "/"
+    if not (config.REVIEW_TOKEN and _eq(token, config.REVIEW_TOKEN)):
+        await asyncio.sleep(0.5)  # slow down guessing
+        return RedirectResponse(nxt.split("?")[0] + "?auth=failed", status_code=303)
+    resp = RedirectResponse(nxt, status_code=303)
+    resp.set_cookie("review", _cookie_value(), httponly=True, samesite="strict", max_age=8 * 3600, path="/")
+    return resp
+
+
+@app.post("/review/lock")
+def lock():
+    resp = RedirectResponse("/", status_code=303)
+    resp.delete_cookie("review", path="/")
+    return resp
 
 
 @app.post("/incidents/{incident_id}/{status}")
-def review(incident_id: int, status: str):
+def review(request: Request, incident_id: int, status: str):
+    if not authorised(request):
+        raise HTTPException(403, "review token required: unlock review on the run page, or send X-Review-Token")
     if status not in ("accepted", "rejected", "open"):
         raise HTTPException(400, "bad status")
     with db.connect() as c:

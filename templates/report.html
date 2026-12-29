@@ -14,11 +14,24 @@
 
 {% if score %}
 <div class="tiles" style="margin-top:16px">
-  <div class="tile"><div class="n">{{ "%.1f"|format(score.precision*100) }}<small>%</small></div><div class="l">Precision<br>{{ score.explained }} of {{ score.detections }} explained</div></div>
-  <div class="tile"><div class="n">{{ "%.1f"|format(score.recall*100) }}<small>%</small></div><div class="l">Recall</div></div>
-  <div class="tile"><div class="n">{{ "{:,.0f}".format(score.mean_delay_ms) }}<small>ms</small></div><div class="l">Mean delay<br>median {{ "{:,.0f}".format(score.median_delay_ms) }} ms</div></div>
-  <div class="tile"><div class="n">{{ score.faults }}</div><div class="l">Faults injected</div></div>
-</div>{% endif %}
+  <div class="tile"><div class="n">{{ "%.1f"|format(score.precision*100) }}<small>%</small></div><div class="l">Precision<br>{{ score.explained }} of {{ score.detections }} detections explained</div>
+    <div class="sub">{{ score.detections }} detections from {{ score.faults }} faults: one fault can own more than one (see below)</div></div>
+  <div class="tile"><div class="n">{{ "%.1f"|format(score.recall*100) }}<small>%</small></div><div class="l">Recall<br>faults caught by their own rule</div></div>
+  <div class="tile"><div class="n">{{ "{:,.0f}".format(delay.mean) }}<small>ms</small></div><div class="l">Mean delay, stale-weighted<br>median {{ "{:,.0f}".format(delay.median) }} ms</div>
+    <div class="sub">without STALE_FEED: <b>{{ "{:,.0f}".format(delay.no_stale) }} ms</b></div></div>
+  <div class="tile"><div class="n">{{ score.faults }}</div><div class="l">Faults injected<br>two of each kind</div></div>
+</div>
+<div class="note">
+  <p><b>Why {{ score.faults }} faults give {{ score.detections }} detections.</b> A fault can legitimately own more than one detection. A stale window leaves an id gap behind it, and a trade held back out of order leaves a one-id gap where it should have been, so each is reported by its own rule <i>and</i> by MISSING_TRADES. Those secondary detections count as explained; only a detection no fault accounts for lowers precision.
+  This run: {{ score.faults }} fault detections by their own rule{% if pnote.secondary %} + {{ pnote.secondary }} secondary ({% for k, v in pnote.by_kind.items() %}{{ v }} from {{ k }}{% if not loop.last %}, {% endif %}{% endfor %}){% endif %}{% if pnote.unexplained %} + <b>{{ pnote.unexplained }} unexplained</b>{% endif %} = {{ score.detections }}.</p>
+  <p><b>Why the mean delay is so far above the median.</b> STALE_FEED can only fire after the feed has already been quiet for 5 s, so its delay is the silence itself{% if delay.stale is not none %} (mean {{ "{:,.0f}".format(delay.stale) }} ms over {{ delay.stale_n }} fault{{ "s" if delay.stale_n != 1 }}){% endif %}, not slow detection. Every other rule's mean is below.</p>
+</div>
+<div class="rules">
+{% for k, v in score.per_rule.items() %}<div class="rule {{ 'ok' if v.caught == v.injected else 'miss' }}"><b>{{ k }}</b>
+  <span class="v">{{ v.caught }}/{{ v.injected }}</span>
+  <span class="d">{{ "{:,.0f} ms mean".format(v.mean_delay_ms) if v.mean_delay_ms is not none else "not caught" }}</span></div>{% endfor %}
+</div>
+{% endif %}
 
 <h2>Price path<span class="aside">incidents drawn at their event time, not their detection time</span></h2>
 <div class="card chartcard">
@@ -47,14 +60,21 @@
 <div class="legend" style="margin-top:10px">{% for code, n in counts.items() %}<span class="pill {{ 'zero' if n == 0 }}"><span class="dot" style="background:{{ COLORS[code] }};margin:0"></span>{{ code }} <b>{{ n }}</b></span>{% endfor %}</div>
 
 <h2>Incidents{% if truncated %}<span class="aside">showing the first {{ page_limit }} by event time of {{ total }}</span>{% endif %}</h2>
+{% if not review_enabled %}<div class="unlock"><span class="mut">Review is disabled: no <code>REVIEW_TOKEN</code> is set on the server.</span></div>
+{% elif can_review %}<div class="unlock"><span class="pill good">review unlocked</span><span class="mut">Accept and Reject are enabled in this browser for 8 hours.</span>
+  <form method="post" action="/review/lock"><button>Lock</button></form></div>
+{% else %}<form class="unlock" method="post" action="/review/unlock"><span>Accept and Reject need the review token.</span>
+  <input type="password" name="token" placeholder="review token" autocomplete="off" required><input type="hidden" name="next" value="{{ request.url.path }}">
+  <button class="primary" style="font-size:13px;padding:5px 12px">Unlock review</button>
+  {% if auth_failed %}<span style="color:var(--bad)">That token was not accepted.</span>{% endif %}</form>{% endif %}
 <div class="tablewrap"><table><thead><tr><th>Detected (UTC)</th><th>Rule</th><th>Event time</th><th class="num">Delay</th><th>Evidence</th><th class="num">Folded</th><th>Review</th></tr></thead><tbody>
 {% for i in incs %}<tr id="i{{ i.id }}"><td>{{ i.detected_at|ts }}</td>
 <td><span class="code"><span class="dot" style="background:{{ COLORS[i.code] }}"></span>{{ i.code }}</span>
   <div class="small"><span class="sev-{{ i.severity }}">{{ i.severity }}</span> <span class="mut">· #{{ i.id }}{% if score %} · {% if explained_by[i.id] %}fault {{ explained_by[i.id] }}{% else %}<b style="color:var(--bad)">unexplained</b>{% endif %}{% endif %}</span></div></td>
 <td>{{ i.event_time|ts }}</td><td class="num">{{ "{:,}".format(i.delay_ms) }} ms</td><td>{{ i.evidence|chips }}</td><td class="num">{{ i.suppressed }}</td>
 <td class="review"><span class="pill {{ 'good' if i.status == 'accepted' else 'bad' if i.status == 'rejected' }}">{{ i.status }}</span><div style="margin-top:6px">
- <form method="post" action="/incidents/{{ i.id }}/accepted"><button class="ok">Accept</button></form>
- <form method="post" action="/incidents/{{ i.id }}/rejected"><button class="no">Reject</button></form></div></td></tr>
+ <form method="post" action="/incidents/{{ i.id }}/accepted"><button class="ok" {{ "" if can_review else "disabled" }}>Accept</button></form>
+ <form method="post" action="/incidents/{{ i.id }}/rejected"><button class="no" {{ "" if can_review else "disabled" }}>Reject</button></form></div></td></tr>
 {% else %}<tr><td colspan="7" class="empty"><div class="zero">0 incidents</div><div class="mut">Nothing was flagged on {{ "{:,}".format(run.trades) }} trades.</div></td></tr>{% endfor %}</tbody></table></div>
 
 {% if cases %}

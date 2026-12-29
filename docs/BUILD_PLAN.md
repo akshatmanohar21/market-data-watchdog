@@ -53,5 +53,8 @@ The order this was built in, and the order any rebuild should follow. Each phase
 - [x] Dark high-contrast theme
 - [x] Fix: `/inject` returned 500 for about a third of seeds; placement now retries sub-seeds
 
+- [x] Run page explains why faults and detections differ; mean delay labelled stale-weighted with the per-rule breakdown
+- [x] Shared review token on Accept/Reject; `reseed.py` to clear runs for a clean recording
+
 ## Ongoing
 - [ ] Any dependency, schema, rule, threshold or spec deviation has an entry in `docs/decisions.md`

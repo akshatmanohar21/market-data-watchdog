@@ -11,7 +11,7 @@ SSH_OPTS=(-i "$KEY" -o StrictHostKeyChecking=accept-new)
 SSH() { ssh "${SSH_OPTS[@]}" "ubuntu@$HOST" "$@"; }
 RSYNC_SSH="ssh -i $(printf '%q' "$KEY") -o StrictHostKeyChecking=accept-new"
 
-rsync -av --exclude .venv --exclude .env --exclude 'data/live_*' --exclude __pycache__ \
+rsync -av --exclude .git --exclude .venv --exclude .env --exclude 'data/live_*' --exclude __pycache__ \
   --exclude '/*.html' --exclude '/*_files' -e "$RSYNC_SSH" ./ "ubuntu@$HOST:$DIR/"
 
 SSH bash -s <<REMOTE
@@ -34,5 +34,6 @@ for i in $(seq 1 40); do
   SSH "curl -fs http://127.0.0.1:8078/health" && break || sleep 5
 done
 echo; echo "other demo on 8000 still answers:"; SSH "curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/ || true"
+echo "Review token (needed for Accept/Reject) is in ~/market-data-watchdog/.env on the box:  grep REVIEW_TOKEN .env"
 echo "Now open 8078 (only) in the Lightsail console: Networking > IPv4 Firewall. Keep 5432 and 5433 closed."
 echo "Then check:  curl http://$HOST:8078/health"

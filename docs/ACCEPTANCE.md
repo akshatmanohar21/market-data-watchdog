@@ -33,6 +33,20 @@ The build is done when **all** of these hold, checked by running the app (not by
 - [ ] Every page is readable at 390 px wide with no horizontal page scroll. *(Layout has a mobile breakpoint and scrolling tables; not checked on a phone-sized viewport.)*
 - [x] No `<script>` element exists in any rendered page.
 
+## Review gate and reset
+- [x] Accept and Reject without the token return 403 and change nothing; with a wrong token, 403; with the right token (header or unlocked cookie), 303 and the status persists.
+- [x] The run page disables the buttons until review is unlocked, and shows a failure message for a wrong token.
+- [x] The token is generated into `.env` on first start (mode 600) and is not printed to the log; `.env.example` holds it blank.
+- [x] `python reseed.py` prints what it would delete (counts, review decisions, what is kept) and deletes nothing; `--confirm` clears runs, incidents, alerts, scores and reviews, restarts ids at 1 and re-seeds; it refuses while the app is listening; the trades table, schema and recording are unchanged (checked: 148,396 trades before and after).
+- [x] Nothing in `run.py`, `app/`, the systemd units or `deploy.sh` calls `reseed.py`.
+- [ ] Run against the deployed server. *(Not yet done: the server needs the new `reseed.py` copied over first.)*
+- [ ] Same checks against the deployed server after redeploying. *(Not yet done.)*
+- [ ] `/inject` is not gated. *(Known gap, see decisions #26.)*
+
+## Score explanation
+- [x] The run page prints, beside the precision figure, why N faults give M detections, with the run's secondary and unexplained counts.
+- [x] The mean delay is labelled stale-weighted, shown with and without STALE_FEED, with per-rule delays under the tiles; the dashboard carries the same.
+
 ## Integrity and claims
 - [x] Nothing in the code reads or references any employer codebase, credential or internal system name.
 - [x] No page, README or caption claims anything about models, training, prediction, or production readiness.

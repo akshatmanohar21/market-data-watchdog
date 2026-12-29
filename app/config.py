@@ -18,6 +18,8 @@ _load_env()
 DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://watchdog:watchdog@localhost:5433/watchdog")
 PORT = int(os.environ.get("PORT", "8078"))
 SYMBOL = os.environ.get("SYMBOL", "BTCUSDT").upper()
+# Shared secret the review endpoints require. Empty means review is disabled; run.py generates one into .env.
+REVIEW_TOKEN = os.environ.get("REVIEW_TOKEN", "")
 STREAM_URL = f"wss://data-stream.binance.vision/ws/{SYMBOL.lower()}@trade"
 REST_URL = f"https://data-api.binance.vision/api/v3/trades?symbol={SYMBOL}&limit=1000"
 DATA_DIR = ROOT / "data"

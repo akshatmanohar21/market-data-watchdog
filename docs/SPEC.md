@@ -185,6 +185,8 @@ delay     = delay_ms of the earliest primary matching detection, per fault
 - Per-rule table: injected, caught, mean delay.
 - **Stale delay is bounded below by the threshold.** You cannot notice a silence before it has lasted 5 s; reporting less would be a lie about the detector.
 - Rejections never change precision-against-truth; they change reviewed precision.
+- **Why faults and detections differ.** A fault can own more than one detection (a stale window and a reorder each leave an id gap, reported by MISSING_TRADES as well as by their own rule). Both count as explained. Only a detection no fault accounts for is unexplained and lowers precision. The run page prints this rule, with the run's counts, beside the precision figure.
+- **Mean delay is stale-weighted.** STALE_FEED fires only after 5 s of silence, so its delay is the silence. The score shows mean, median, mean without STALE_FEED, and the per-rule means.
 
 ## 8. The live run, nothing injected
 
@@ -219,14 +221,23 @@ All pages are server-rendered Jinja, dark high-contrast theme, no JavaScript. Th
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/incidents/{id}/{accepted\|rejected\|open}` | set review status, redirect (303) back to the run |
+| POST | `/review/unlock` | check the review token (form field `token`, `next` path), set the review cookie, redirect |
+| POST | `/review/lock` | clear the review cookie |
+| POST | `/incidents/{id}/{accepted\|rejected\|open}` | set review status; **requires the review token** (cookie or `X-Review-Token`), else 403; redirect (303) back to the run |
 | POST | `/inject` | new seed, plant 12 faults, replay, score, redirect to the run |
 | GET | `/health` | `{"ok": true, ...}` after `SELECT 1`, with feed state |
 
-## 10. Out of scope: do not build
+## 10. Review authentication and reset
+
+- `REVIEW_TOKEN` in `.env` gates the review actions. Blank means `run.py` generates one into `.env` on first start (mode 600, never printed). If there is no token, review is disabled, not open.
+- Unlock sets an HttpOnly, SameSite=Strict cookie holding an HMAC derived from the token (not the token), valid 8 hours. The token is compared in constant time; a wrong attempt waits 0.5 s. `next` must be a local path.
+- `/inject` and the read pages are not gated.
+- `python reseed.py` prints what it would delete and deletes nothing. `python reseed.py --confirm` truncates `runs`, `incidents`, `alerts`, `scores` (an explicit list, no `CASCADE`; ids restart at 1; the schema, `trades`, the recording and the live log are untouched) and re-seeds the clean replay and one injection run (seed 7). It refuses to delete while the app is listening on its port and is never called on startup.
+
+## 11. Out of scope: do not build
 
 - More than one symbol or venue; multi-venue arbitration.
-- Authentication, users, roles.
+- Users, roles, or any authentication beyond the single shared review token.
 - Real notification channels (email, chat, pager).
 - Partitioning, retention, or any pruning of old runs.
 - Calibrating thresholds beyond the measured sample.
