@@ -123,6 +123,30 @@ Postgres is published on `127.0.0.1:5433` so it cannot collide with another loca
 
 The project runs on a small Ubuntu server on port 8078, with only that port open. `deploy/deploy.sh <ip> <key.pem>` copies it over SSH, installs Docker and the virtualenv, and starts two systemd units (database, app). The firewall rule for 8078 is added in the Lightsail console. The database is bound to loopback and is not reachable from outside.
 
+## Automated deploys (GitHub Actions)
+
+`.github/workflows/deploy.yml` runs the same `deploy/deploy.sh` from a GitHub runner:
+
+| Event | What runs |
+|---|---|
+| Pull request | checks only: the code compiles and imports, the scripts parse, no secret or `.env` is tracked |
+| Push to `main` that changes code (docs-only pushes are ignored) | the same checks, then a deploy, then a `/health` check from outside |
+| Manual run from the Actions tab (**Run workflow**) | deploys any commit, tag or branch you type in: this is the rollback |
+
+One-time setup. Use a **dedicated deploy key**, not your Lightsail default key, so it can be revoked on its own:
+
+```
+ssh-keygen -t ed25519 -f ~/.ssh/watchdog-deploy -N "" -C "github-actions-deploy"
+cat ~/.ssh/watchdog-deploy.pub | ssh -i ~/.ssh/lightsail-mumbai.pem ubuntu@<ip> 'cat >> ~/.ssh/authorized_keys'
+gh secret set DEPLOY_HOST < <(printf '%s' '<ip>')
+gh secret set DEPLOY_SSH_KEY < ~/.ssh/watchdog-deploy
+ssh-keyscan -t ed25519 <ip> 2>/dev/null | gh secret set DEPLOY_KNOWN_HOSTS
+```
+
+The third secret pins the server's host key, so a swapped server is refused instead of trusted. Optional: in the repository's **Settings, Environments, production**, add yourself as a required reviewer so every deploy waits for your approval. Check a run with `gh run watch`, trigger one with `gh workflow run deploy.yml -f ref=main`. To revoke access, delete the `github-actions-deploy` line from `~/.ssh/authorized_keys` on the server.
+
+What it does not do: it does not clear data (`reseed.py`), install the trim schedule, change the Lightsail firewall or touch the server's `.env`. A deploy restarts the app, which starts a new live run. Only pushes to `main` can deploy, and pull requests from forks never receive the secrets.
+
 ## Keeping disk use bounded
 
 The live feed adds roughly 26 trades per second on average (about 0.5 GB a day between the `trades` table and the live log file, more on busy days). `deploy/trim.sh` deletes `trades` rows older than 3 days and cuts `data/live_btcusdt.jsonl` to its last 200,000 lines. It touches nothing else (not runs, incidents, alerts, scores, the schema or the recording) and rejects unsafe arguments (days below 1). The app never calls it.

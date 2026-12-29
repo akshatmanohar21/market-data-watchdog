@@ -30,9 +30,15 @@ sudo systemctl restart watchdog-app
 REMOTE
 
 echo "waiting for the app to come up (first start may record 95 s if data/ is empty) ..."
+healthy=0
 for i in $(seq 1 40); do
-  SSH "curl -fs http://127.0.0.1:8078/health" && break || sleep 5
+  if SSH "curl -fs http://127.0.0.1:8078/health"; then healthy=1; break; fi
+  sleep 5
 done
+if [ "$healthy" != 1 ]; then
+  echo; echo "FAILED: the app did not answer /health within ~3 minutes. On the box: journalctl -u watchdog-app -n 50" >&2
+  exit 1
+fi
 echo; echo "other demo on 8000 still answers:"; SSH "curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/ || true"
 echo "Review token (needed for Accept/Reject) is in ~/market-data-watchdog/.env on the box:  grep REVIEW_TOKEN .env"
 echo "Now open 8078 (only) in the Lightsail console: Networking > IPv4 Firewall. Keep 5432 and 5433 closed."

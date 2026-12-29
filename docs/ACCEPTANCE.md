@@ -43,6 +43,12 @@ The build is done when **all** of these hold, checked by running the app (not by
 - [ ] Same checks against the deployed server after redeploying. *(Not yet done.)*
 - [ ] `/inject` is not gated. *(Known gap, see decisions #26.)*
 
+## Automated deploy
+- [x] The workflow parses, and the commands in its check job pass on the current tree (compile, import, script syntax, no tracked secrets).
+- [x] `deploy/deploy.sh` exits non-zero when the app does not become healthy, so a failed deploy fails the job.
+- [ ] A run of the workflow end to end against the server. *(Not yet done: needs the three secrets set and the file pushed.)*
+- [ ] A manual run with an older `ref` restores that version. *(Not yet done.)*
+
 ## Retention
 - [x] `deploy/trim.sh` deletes `trades` rows older than the cutoff and keeps newer ones (checked with planted rows at 10, 4 and 2 days: 8 deleted, the two 2-day rows kept), changes no other table, and refuses days below 1 and keep_lines below 1000.
 - [x] The log trim keeps the newest lines and loses none written by the running app during the trim (checked on a scratch file with a concurrent writer: 0 malformed lines, all 300 concurrent lines present).

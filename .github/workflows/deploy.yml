@@ -1,0 +1,76 @@
+name: deploy
+
+# Pull requests: checks only. Push to main (code changes): checks, then deploy.
+# Manual run from the Actions tab: deploy any commit, tag or branch (use it to roll back).
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]   # a docs-only push should not restart the live feed
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit, tag or branch to deploy (default: main)"
+        required: false
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Python compiles and the app imports
+        run: |
+          python -m compileall -q app run.py reseed.py
+          python -c "import app.web"
+      - name: Shell scripts parse
+        run: for f in deploy/*.sh; do bash -n "$f"; done
+      - name: No secrets are tracked
+        run: |
+          if git ls-files | grep -E '(^|/)\.env$|\.pem$|live_.*\.jsonl'; then
+            echo "a secret or runtime file is tracked" >&2; exit 1
+          fi
+
+  deploy:
+    needs: check
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production        # add required reviewers to this environment for a manual approval step
+    concurrency:
+      group: deploy
+      cancel-in-progress: false    # never cut a deploy off half way
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref || github.sha }}
+      - name: Set up SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts      # pinned host key, so a swapped server is refused
+      - name: Deploy
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+        run: deploy/deploy.sh "$DEPLOY_HOST" ~/.ssh/deploy_key
+      - name: Check from outside
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          for i in 1 2 3 4 5 6; do
+            curl -fsS -m 10 "http://$DEPLOY_HOST:8078/health" && exit 0
+            sleep 5
+          done
+          echo "the app does not answer from outside on 8078 (is the Lightsail firewall rule open?)" >&2; exit 1
