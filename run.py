@@ -33,7 +33,7 @@ def main():
     services.seed_if_empty()
     services.start_live()
     print(f"dashboard: http://localhost:{config.PORT}/", flush=True)
-    uvicorn.run("app.web:app", host="0.0.0.0", port=config.PORT, log_level="warning")
+    uvicorn.run("app.web:app", host="0.0.0.0", port=config.PORT, log_level="info")
 
 
 if __name__ == "__main__":
