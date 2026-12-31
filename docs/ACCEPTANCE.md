@@ -34,10 +34,12 @@ The build is done when **all** of these hold, checked by running the app (not by
 - [x] No `<script>` element exists in any rendered page.
 
 ## Review gate and reset
-- [x] Accept and Reject without the token return 403 and change nothing; with a wrong token, 403; with the right token (header or unlocked cookie), 303 and the status persists.
-- [x] The run page disables the buttons until review is unlocked, and shows a failure message for a wrong token.
-- [x] The token is generated into `.env` on first start (mode 600) and is not printed to the log; `.env.example` holds it blank.
-- [x] `python reseed.py` prints what it would delete (counts, review decisions, what is kept) and deletes nothing; `--confirm` clears runs, incidents, alerts, scores and reviews, restarts ids at 1 and re-seeds; it refuses while the app is listening; the trades table, schema and recording are unchanged (checked: 148,396 trades before and after).
+- [x] Accept and Reject without a token return 403 and change nothing; with an unknown token, 403; with an expired token, 403; with a spent token, 409; with a fresh token, 303 and the status persists.
+- [x] A token minted for one run cannot change another run's incident (404), and the refused action does not spend it.
+- [x] The run page mints a six-character token with **Generate review token**, shows it once with its single-use, ten-minute expiry, and prefills the row forms with it; a second Accept with the same token is refused.
+- [x] Minting is capped at ten a minute per IP (the eleventh returns 429), and the cap is in process memory only.
+- [x] No review secret is generated or read: `.env.example` holds no `REVIEW_TOKEN`, `run.py` writes none, and the schema applies on a database that never had one.
+- [x] `python reseed.py` prints what it would delete (counts, review decisions, minted tokens, what is kept) and deletes nothing; `--confirm` clears runs, incidents, alerts, scores, review tokens and reviews, restarts ids at 1 and re-seeds; it refuses while the app is listening; the trades table, schema and recording are unchanged (checked: 148,396 trades before and after).
 - [x] Nothing in `run.py`, `app/`, the systemd units or `deploy.sh` calls `reseed.py`.
 - [ ] Run against the deployed server. *(Not yet done: the server needs the new `reseed.py` copied over first.)*
 - [ ] Same checks against the deployed server after redeploying. *(Not yet done.)*

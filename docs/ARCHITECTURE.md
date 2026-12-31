@@ -21,7 +21,7 @@ No ORM, no query builder, no migration tool, no JavaScript, no chart library, no
 ```
 market-data-watchdog/
   README.md
-  run.py                  # the one command (also generates REVIEW_TOKEN into .env if blank)
+  run.py                  # the one command
   reseed.py               # clear runs, incidents, alerts, scores, reviews; re-seed
   deploy/trim.sh          # optional, host cron: delete old trades rows, cut the live log
   .github/workflows/deploy.yml   # checks on PRs; deploy on push to main or by hand
@@ -62,14 +62,14 @@ market-data-watchdog/
 - **Time:** exchange time `T` in milliseconds inside the detector; `timestamptz` in the database. Convert once, at the `Store` boundary (`ms_to_dt`).
 - **Prices:** `float` inside the detector (per the brief's normalisation), `numeric(18,8)` in Postgres. Nothing in the detector is used to settle money.
 - **Dedupe is the database's job** for trades (primary key), and an index lookup for alerts (`incidents_dedupe_idx`).
-- **Transactions:** the connection is in autocommit; each statement is atomic. There is no multi-statement invariant that needs a transaction.
+- **Transactions:** the connection is in autocommit; each statement is atomic. One invariant needs more than that: spending a review token and changing the incident's status happen in one `with c.transaction()` block, with the token row locked `FOR UPDATE`, so the same token cannot review two incidents.
 - **Errors:** an unreachable database fails startup after 30 s with a clear message. A failed live connection is retried forever with backoff; the dashboard shows the last error. A seed that cannot be placed raises, and the `/inject` endpoint retries sub-seeds first.
 - **HTML:** Jinja auto-escaping on. The only `Markup` is built from escaped values in the `chips` filter.
 - **Comments:** only where the reason is non-obvious (why a floor sits beside a relative rule, why a boundary resets the window).
 
 ## Startup flow (`python run.py`)
 
-0. `ensure_review_token()`: if `REVIEW_TOKEN` is blank, generate one and write it to `.env`.
+0. Nothing to prepare: there is no secret to generate. Review tokens are minted from the run page and stored hashed.
 1. `wait_for_db(30)`: retry until Postgres accepts a connection or raise.
 2. `init_schema()`: idempotent DDL, safe to run on every start.
 3. `ensure_recording()`: if `data/stream_btcusdt.jsonl` is missing or empty, record 95 s from the live stream to a temp file and rename it.

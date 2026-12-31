@@ -3,8 +3,9 @@
     python reseed.py             # prints what it would delete, deletes nothing
     python reseed.py --confirm   # prints it, then deletes
 
-Clears: runs, incidents (and with them every accept/reject decision), the alert log, and scores, and restarts
-their numbering at 1. Never drops a table, never touches the trades table, the recording or the live log.
+Clears: runs, incidents (and with them every accept/reject decision), the alert log, scores and the minted review
+tokens, and restarts their numbering at 1. Never drops a table, never touches the trades table, the recording or
+the live log.
 Run it by hand only: nothing in the app or the service units calls it.
 Stop the app first; it refuses to run while the app is listening on its port.
 """
@@ -14,7 +15,8 @@ from urllib.parse import urlsplit
 
 from app import config, db, services
 
-CLEARED = ("incidents", "alerts", "scores", "runs")  # listed explicitly; no CASCADE, so nothing unlisted can be hit
+# listed explicitly; no CASCADE, so nothing unlisted can be hit. review_tokens is here because it references runs.
+CLEARED = ("incidents", "alerts", "scores", "review_tokens", "runs")
 
 
 def target():
@@ -39,6 +41,7 @@ def show(n, rev, trades):
     print(f"  incidents  {n['incidents']:>8,}   including {rev['a']} accepted and {rev['r']} rejected review decisions")
     print(f"  alerts     {n['alerts']:>8,}   the whole alert log")
     print(f"  scores     {n['scores']:>8,}   the injection-run scores")
+    print(f"  tokens     {n['review_tokens']:>8,}   minted review tokens (spent and unspent)")
     print("WILL KEEP:")
     print("  the schema: no table or index is dropped")
     print(f"  trades     {trades:>8,}   rows in the trades table, untouched")

@@ -1,6 +1,5 @@
-import asyncio
 import hashlib
-import hmac
+import secrets
 import time
 from collections import Counter
 from datetime import datetime, timezone
@@ -68,23 +67,37 @@ def bars(buckets, width_s, t0_ms, t1_ms, W, H, L, R, T, B):
     return {"d": "".join(d), "yt": yt, "top": top}
 
 
-def _eq(a, b):
-    return hmac.compare_digest(a.encode(), b.encode())
+TOKEN_LEN = 6
+# No 0/O and no 1/I: a token is read off one screen and typed on another.
+TOKEN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+TOKEN_TTL_S = 10 * 60
+MINT_LIMIT, MINT_WINDOW_S = 10, 60
+_mints = {}   # client ip -> [monotonic mint times]. Process memory: one uvicorn worker, cleared on restart.
 
 
-def _cookie_value():
-    return hmac.new(config.REVIEW_TOKEN.encode(), b"review-cookie", hashlib.sha256).hexdigest()
+def token_hash(token):
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
-def authorised(request: Request):
-    """Review actions need the shared token: as a cookie set by /review/unlock, or an X-Review-Token header."""
-    if not config.REVIEW_TOKEN:
+def shown_token(value):
+    """The token handed back to the run page after minting. Only a well-formed one is ever put on the page."""
+    v = (value or "").strip().upper()
+    return v if len(v) == TOKEN_LEN and all(ch in TOKEN_ALPHABET for ch in v) else None
+
+
+def may_mint(ip):
+    """Ten mints a minute per IP, counted in this process (see _mints)."""
+    now = time.monotonic()
+    if len(_mints) > 2000:  # forget addresses that have gone quiet, so the dict cannot grow without bound
+        for k in [k for k, v in _mints.items() if not v or v[-1] <= now - MINT_WINDOW_S]:
+            _mints.pop(k, None)
+    hits = [t for t in _mints.get(ip, []) if t > now - MINT_WINDOW_S]
+    if len(hits) >= MINT_LIMIT:
+        _mints[ip] = hits
         return False
-    hdr = request.headers.get("x-review-token")
-    if hdr and _eq(hdr, config.REVIEW_TOKEN):
-        return True
-    c = request.cookies.get("review")
-    return bool(c) and _eq(c, _cookie_value())
+    hits.append(now)
+    _mints[ip] = hits
+    return True
 
 
 def delay_breakdown(score):
@@ -210,42 +223,54 @@ def report(request: Request, run_id: int):
         explained_by=explained_by, prec_rev=reviewed(total, rejected), rejected=rejected,
         total=total, truncated=truncated, page_limit=PAGE_LIMIT,
         delay=delay_breakdown(score) if score else None, pnote=precision_note(score) if score else None,
-        can_review=authorised(request), review_enabled=bool(config.REVIEW_TOKEN),
-        auth_failed=request.query_params.get("auth") == "failed"))
+        minted=shown_token(request.query_params.get("token"))))
 
 
-@app.post("/review/unlock")
-async def unlock(request: Request):
+@app.post("/review/token")
+async def mint_token(request: Request):
+    """Mint one single-use token for one run. The plaintext goes to the run page once and is never stored."""
+    ip = request.client.host if request.client else "-"
+    if not may_mint(ip):
+        raise HTTPException(429, f"too many review tokens: {MINT_LIMIT} a minute per IP")
     form = parse_qs((await request.body()).decode("utf-8", "replace"), keep_blank_values=True)
-    token, nxt = form.get("token", [""])[0], form.get("next", ["/"])[0]
-    if not nxt.startswith("/") or nxt.startswith("//"):
-        nxt = "/"
-    if not (config.REVIEW_TOKEN and _eq(token, config.REVIEW_TOKEN)):
-        await asyncio.sleep(0.5)  # slow down guessing
-        return RedirectResponse(nxt.split("?")[0] + "?auth=failed", status_code=303)
-    resp = RedirectResponse(nxt, status_code=303)
-    resp.set_cookie("review", _cookie_value(), httponly=True, samesite="strict", max_age=8 * 3600, path="/")
-    return resp
-
-
-@app.post("/review/lock")
-def lock():
-    resp = RedirectResponse("/", status_code=303)
-    resp.delete_cookie("review", path="/")
-    return resp
+    try:
+        run_id = int(form.get("run_id", [""])[0])
+    except ValueError:
+        raise HTTPException(400, "bad run id")
+    with db.connect() as c:
+        if not c.execute("SELECT id FROM runs WHERE id=%s", (run_id,)).fetchone():
+            raise HTTPException(404, "no such run")
+        token = "".join(secrets.choice(TOKEN_ALPHABET) for _ in range(TOKEN_LEN))
+        c.execute("INSERT INTO review_tokens (token_hash, run_id, expires_at) "
+                  "VALUES (%s, %s, now() + make_interval(secs => %s))",
+                  (token_hash(token), run_id, TOKEN_TTL_S))
+    return RedirectResponse(f"/runs/{run_id}?token={token}#review", status_code=303)
 
 
 @app.post("/incidents/{incident_id}/{status}")
-def review(request: Request, incident_id: int, status: str):
-    if not authorised(request):
-        raise HTTPException(403, "review token required: unlock review on the run page, or send X-Review-Token")
+async def review(request: Request, incident_id: int, status: str):
     if status not in ("accepted", "rejected", "open"):
         raise HTTPException(400, "bad status")
-    with db.connect() as c:
-        row = c.execute("UPDATE incidents SET status=%s WHERE id=%s RETURNING run_id", (status, incident_id)).fetchone()
-    if not row:
-        raise HTTPException(404, "no such incident")
-    return RedirectResponse(f"/runs/{row['run_id']}#i{incident_id}", status_code=303)
+    form = parse_qs((await request.body()).decode("utf-8", "replace"), keep_blank_values=True)
+    token = form.get("token", [""])[0].strip().upper()
+    if not token:
+        raise HTTPException(403, "a review token is required: generate one on the run page")
+    with db.connect() as c, c.transaction():
+        row = c.execute("SELECT id, run_id, used_at, expires_at FROM review_tokens WHERE token_hash=%s FOR UPDATE",
+                        (token_hash(token),)).fetchone()
+        if not row:
+            raise HTTPException(403, "that review token is not valid: generate one on the run page")
+        if row["used_at"]:
+            raise HTTPException(409, "that review token has already been used: generate a new one")
+        if row["expires_at"] <= datetime.now(timezone.utc):
+            raise HTTPException(403, "that review token has expired: generate a new one")
+        # spend the token and change the status together, and only on an incident in the token's own run
+        c.execute("UPDATE review_tokens SET used_at=now() WHERE id=%s", (row["id"],))
+        upd = c.execute("UPDATE incidents SET status=%s WHERE id=%s AND run_id=%s RETURNING run_id",
+                        (status, incident_id, row["run_id"])).fetchone()
+        if not upd:
+            raise HTTPException(404, "no such incident in this run")
+    return RedirectResponse(f"/runs/{upd['run_id']}#i{incident_id}", status_code=303)
 
 
 @app.post("/inject")

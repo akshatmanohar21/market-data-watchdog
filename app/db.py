@@ -49,6 +49,15 @@ CREATE TABLE IF NOT EXISTS incidents (
 CREATE INDEX IF NOT EXISTS incidents_event_time_idx ON incidents (event_time);
 CREATE INDEX IF NOT EXISTS incidents_code_idx       ON incidents (code, detected_at DESC);
 CREATE INDEX IF NOT EXISTS incidents_dedupe_idx     ON incidents (dedupe_key, detected_at DESC);
+CREATE TABLE IF NOT EXISTS review_tokens (
+    id         bigserial   PRIMARY KEY,
+    token_hash text        NOT NULL UNIQUE,   -- sha256 of the six characters; the plaintext is never stored
+    run_id     bigint      NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL,
+    used_at    timestamptz,                   -- set when spent, in the same transaction as the review
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS review_tokens_run_idx ON review_tokens (run_id);
 CREATE TABLE IF NOT EXISTS alerts (
     id          bigserial PRIMARY KEY,
     run_id      bigint      NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
