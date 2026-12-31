@@ -10,7 +10,7 @@ The thing to judge is not the detection. It is the **measurement**: precision, r
 
 <http://13.207.170.126:8078/> (health check: `/health`)
 
-It runs the same code as this repository on a small cloud server, with the live Binance feed attached. Reading is open. **Accept and Reject need a review token** (see "Reviewing incidents"). **Inject and score is not gated**, so anything done with it is visible to the next person until the demo is reset.
+It runs the same code as this repository on a small cloud server, with the live Binance feed attached. Reading is open. **Accept and Reject need a single-use review token, minted on the run page** (see "Reviewing incidents"). **Inject and score is not gated**, so anything done with it is visible to the next person until the demo is reset.
 
 ## The idea in four lines
 
@@ -46,9 +46,11 @@ Every rule uses the exchange trade time, never arrival time, so a slow consumer 
 
 ## Reviewing incidents
 
-Accept and Reject are gated by a shared token, `REVIEW_TOKEN`, in `.env`. If it is blank, `python run.py` generates one on first start and writes it to `.env` (permissions 600; it is not printed). Read it with `grep REVIEW_TOKEN .env`. On a run page, enter it under **Unlock review**: it sets an HttpOnly, same-site cookie for 8 hours, and the buttons enable. Scripts can send an `X-Review-Token` header instead. Without the token the buttons are disabled and a direct `POST` returns 403. If the token is empty and cannot be written, review stays disabled.
+Accept and Reject need a **single-use review token**, minted from the page. Press **Generate review token** above the incident table and the run page shows six characters once, from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` (no 0/O, no 1/I, so it survives being read off a screen and typed on a phone). The token belongs to that run, works for one Accept or Reject, expires after ten minutes, and only its SHA-256 is stored, so it cannot be shown again: mint another for the next decision. After minting, every row's token field is prefilled, so a visitor's path is one button and then one button.
 
-The token travels over plain HTTP, so on the public server treat it as a shared password, not strong security. See Limitations.
+A `POST` with no token returns 403, a spent token returns 409, and a token minted for another run returns 404 without being spent. Minting is capped at ten a minute per IP. There is no review password to set or read on the server: `.env` holds no review secret, and there is no cookie to unlock.
+
+The token travels over plain HTTP, so on the public server treat it as disposable rather than as security. See Limitations.
 
 ## Clearing the demo for a clean recording
 
@@ -169,6 +171,6 @@ Remove the schedule: `crontab -l | grep -v 'deploy/trim.sh' | crontab -`. Check 
 - Silence detection delay is bounded below by the 5 s threshold: you cannot notice a silence before it has lasted that long.
 - A live run only reports the minutes it ran. A quiet half hour proves the detector was quiet, not that it is correct.
 - "Alerts sent" means a row in `alerts` and a line in the process log. Nothing pages anyone outside the process.
-- Only the review actions are token-gated. The dashboard is otherwise open, **Inject and score is not gated**, and there is no HTTPS, so the token is sent in clear. No retention for `runs`, `incidents` or `alerts`, and no partitioning (the `trades` table and live log are trimmed by the optional `deploy/trim.sh`). One Postgres instance.
+- Only the review actions are gated, and anyone who can reach the page can mint a token, which is the point of the demo: the gate limits a visitor to one decision at a time, it does not identify who took it. The dashboard is otherwise open, **Inject and score is not gated**, and there is no HTTPS, so a token is sent in clear. A minted token is in the redirect's query string for that one request, so it also lands in the browser history and the access log. No retention for `runs`, `incidents` or `alerts`, and no partitioning (the `trades` table and live log are trimmed by the optional `deploy/trim.sh`). One Postgres instance.
 - The REST fallback URL is in `app/config.py` but not wired in.
 - There is no committed automated test suite; see `docs/ARCHITECTURE.md` for what was checked and how.

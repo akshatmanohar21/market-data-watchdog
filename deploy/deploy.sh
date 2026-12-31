@@ -40,6 +40,6 @@ if [ "$healthy" != 1 ]; then
   exit 1
 fi
 echo; echo "other demo on 8000 still answers:"; SSH "curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/ || true"
-echo "Review token (needed for Accept/Reject) is in ~/market-data-watchdog/.env on the box:  grep REVIEW_TOKEN .env"
+echo "Review (Accept/Reject) needs a token: open a run page on 8078 and press 'Generate review token'. Nothing to read on the box."
 echo "Now open 8078 (only) in the Lightsail console: Networking > IPv4 Firewall. Keep 5432 and 5433 closed."
 echo "Then check:  curl http://$HOST:8078/health"
