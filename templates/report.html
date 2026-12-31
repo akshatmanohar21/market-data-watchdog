@@ -60,21 +60,20 @@
 <div class="legend" style="margin-top:10px">{% for code, n in counts.items() %}<span class="pill {{ 'zero' if n == 0 }}"><span class="dot" style="background:{{ COLORS[code] }};margin:0"></span>{{ code }} <b>{{ n }}</b></span>{% endfor %}</div>
 
 <h2>Incidents{% if truncated %}<span class="aside">showing the first {{ page_limit }} by event time of {{ total }}</span>{% endif %}</h2>
-{% if not review_enabled %}<div class="unlock"><span class="mut">Review is disabled: no <code>REVIEW_TOKEN</code> is set on the server.</span></div>
-{% elif can_review %}<div class="unlock"><span class="pill good">review unlocked</span><span class="mut">Accept and Reject are enabled in this browser for 8 hours.</span>
-  <form method="post" action="/review/lock"><button>Lock</button></form></div>
-{% else %}<form class="unlock" method="post" action="/review/unlock"><span>Accept and Reject need the review token.</span>
-  <input type="password" name="token" placeholder="review token" autocomplete="off" required><input type="hidden" name="next" value="{{ request.url.path }}">
-  <button class="primary" style="font-size:13px;padding:5px 12px">Unlock review</button>
-  {% if auth_failed %}<span style="color:var(--bad)">That token was not accepted.</span>{% endif %}</form>{% endif %}
+<div class="unlock" id="review"><span>Review actions need a token.</span>
+  <form method="post" action="/review/token"><input type="hidden" name="run_id" value="{{ run.id }}">
+  <button class="primary" style="font-size:13px;padding:5px 12px">Generate review token</button></form>
+  {% if minted %}<span class="token">{{ minted }}</span>
+  <span class="mut">Single use: it works for one Accept or Reject, and expires in ten minutes. It is not shown again.</span>
+  {% else %}<span class="mut">Six characters, good for one decision, for ten minutes.</span>{% endif %}</div>
 <div class="tablewrap"><table><thead><tr><th>Detected (UTC)</th><th>Rule</th><th>Event time</th><th class="num">Delay</th><th>Evidence</th><th class="num">Folded</th><th>Review</th></tr></thead><tbody>
 {% for i in incs %}<tr id="i{{ i.id }}"><td>{{ i.detected_at|ts }}</td>
 <td><span class="code"><span class="dot" style="background:{{ COLORS[i.code] }}"></span>{{ i.code }}</span>
   <div class="small"><span class="sev-{{ i.severity }}">{{ i.severity }}</span> <span class="mut">· #{{ i.id }}{% if score %} · {% if explained_by[i.id] %}fault {{ explained_by[i.id] }}{% else %}<b style="color:var(--bad)">unexplained</b>{% endif %}{% endif %}</span></div></td>
 <td>{{ i.event_time|ts }}</td><td class="num">{{ "{:,}".format(i.delay_ms) }} ms</td><td>{{ i.evidence|chips }}</td><td class="num">{{ i.suppressed }}</td>
-<td class="review"><span class="pill {{ 'good' if i.status == 'accepted' else 'bad' if i.status == 'rejected' }}">{{ i.status }}</span><div style="margin-top:6px">
- <form method="post" action="/incidents/{{ i.id }}/accepted"><button class="ok" {{ "" if can_review else "disabled" }}>Accept</button></form>
- <form method="post" action="/incidents/{{ i.id }}/rejected"><button class="no" {{ "" if can_review else "disabled" }}>Reject</button></form></div></td></tr>
+<td class="review"><span class="pill {{ 'good' if i.status == 'accepted' else 'bad' if i.status == 'rejected' }}">{{ i.status }}</span>
+ <form method="post" action="/incidents/{{ i.id }}/accepted"><input type="text" name="token" value="{{ minted or '' }}" placeholder="token" maxlength="6" autocomplete="off" required aria-label="review token for incident {{ i.id }}">
+ <div><button class="ok" formaction="/incidents/{{ i.id }}/accepted">Accept</button><button class="no" formaction="/incidents/{{ i.id }}/rejected">Reject</button></div></form></td></tr>
 {% else %}<tr><td colspan="7" class="empty"><div class="zero">0 incidents</div><div class="mut">Nothing was flagged on {{ "{:,}".format(run.trades) }} trades.</div></td></tr>{% endfor %}</tbody></table></div>
 
 {% if cases %}

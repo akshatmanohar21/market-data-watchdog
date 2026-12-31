@@ -79,6 +79,15 @@ CREATE TABLE incidents (
 CREATE INDEX incidents_event_time_idx ON incidents (event_time);
 CREATE INDEX incidents_code_idx       ON incidents (code, detected_at DESC);
 CREATE INDEX incidents_dedupe_idx     ON incidents (dedupe_key, detected_at DESC);
+CREATE TABLE review_tokens (                   -- one single-use review token, minted from the run page
+    id bigserial PRIMARY KEY,
+    token_hash text NOT NULL UNIQUE,           -- sha256 of the six characters; the plaintext is never stored
+    run_id bigint NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL,
+    used_at timestamptz,                       -- set when spent, in the same transaction as the review
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX review_tokens_run_idx ON review_tokens (run_id);
 CREATE TABLE alerts (
     id bigserial PRIMARY KEY,
     run_id bigint NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
@@ -221,23 +230,24 @@ All pages are server-rendered Jinja, dark high-contrast theme, no JavaScript. Th
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/review/unlock` | check the review token (form field `token`, `next` path), set the review cookie, redirect |
-| POST | `/review/lock` | clear the review cookie |
-| POST | `/incidents/{id}/{accepted\|rejected\|open}` | set review status; **requires the review token** (cookie or `X-Review-Token`), else 403; redirect (303) back to the run |
+| POST | `/review/token` | mint one single-use token for a run (form field `run_id`), redirect (303) to that run with the token in the query string, shown once |
+| POST | `/incidents/{id}/{accepted\|rejected\|open}` | set review status; **requires a single-use token** in the form body (`token`), else 403; spent 409; wrong run 404; redirect (303) back to the run |
 | POST | `/inject` | new seed, plant 12 faults, replay, score, redirect to the run |
 | GET | `/health` | `{"ok": true, ...}` after `SELECT 1`, with feed state |
 
-## 10. Review authentication and reset
+## 10. Review tokens and reset
 
-- `REVIEW_TOKEN` in `.env` gates the review actions. Blank means `run.py` generates one into `.env` on first start (mode 600, never printed). If there is no token, review is disabled, not open.
-- Unlock sets an HttpOnly, SameSite=Strict cookie holding an HMAC derived from the token (not the token), valid 8 hours. The token is compared in constant time; a wrong attempt waits 0.5 s. `next` must be a local path.
-- `/inject` and the read pages are not gated.
-- `python reseed.py` prints what it would delete and deletes nothing. `python reseed.py --confirm` truncates `runs`, `incidents`, `alerts`, `scores` (an explicit list, no `CASCADE`; ids restart at 1; the schema, `trades`, the recording and the live log are untouched) and re-seeds the clean replay and one injection run (seed 7). It refuses to delete while the app is listening on its port and is never called on startup.
+- Review actions need a **single-use token**, minted from the run page. `POST /review/token` with a run id returns six characters from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` (no 0/O, no 1/I), stores only their SHA-256 in `review_tokens` with the run it belongs to and a ten-minute expiry, and redirects to the run page, which prints the plaintext once.
+- `POST /incidents/{id}/{accepted|rejected|open}` takes the token in the form body: 403 when it is missing or unknown, 409 when it is already spent, 403 when it has expired, 404 when the incident is not in the token's run. A refused action does not spend the token. The claim (`used_at`) and the status change are one transaction with the token row locked `FOR UPDATE`, so two posts with the same token cannot both succeed.
+- The plaintext is never stored, so the page cannot show it again: a reviewer mints a new token for each decision. After minting, every row's form is prefilled with it.
+- Minting is capped at ten a minute per IP, counted in process memory (one uvicorn worker, so a restart clears the count).
+- There is no `REVIEW_TOKEN` in `.env`, no unlock form and no review cookie; `run.py` writes no secret. `/inject` and the read pages are not gated.
+- `python reseed.py` prints what it would delete and deletes nothing. `python reseed.py --confirm` truncates `runs`, `incidents`, `alerts`, `scores` and `review_tokens` (an explicit list, no `CASCADE`; ids restart at 1; the schema, `trades`, the recording and the live log are untouched) and re-seeds the clean replay and one injection run (seed 7). It refuses to delete while the app is listening on its port and is never called on startup.
 
 ## 11. Out of scope: do not build
 
 - More than one symbol or venue; multi-venue arbitration.
-- Users, roles, or any authentication beyond the single shared review token.
+- Users, roles, or any authentication beyond a single-use review token.
 - Real notification channels (email, chat, pager).
 - Partitioning, or any pruning of old runs, incidents or alerts. (`deploy/trim.sh` trims only the `trades` table and the live log, by hand or host cron; the app never does.)
 - Calibrating thresholds beyond the measured sample.

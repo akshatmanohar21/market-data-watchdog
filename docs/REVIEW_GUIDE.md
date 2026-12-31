@@ -20,7 +20,7 @@ Use the live instance at <http://13.207.170.126:8078/> or run it locally (README
 | 3-5 | Open the injection run | Price path with dashed incident lines at event times; a trades-per-second graph below on the same axis (dips where trades were dropped, flat gaps for silences); a legend with counts |
 | 5-7 | Read the incident table | Every row has detected time, event time, delay in ms, severity and the evidence as labelled fields. A MISSING_TRADES row names the exact id range and count |
 | 7-8 | Scroll to **Per-fault results** | Each planted fault with its id window, whether its own rule caught it, delay, and every detection it produced (including the legitimate extra id-gap ones) |
-| 8-9 | Under **Incidents**, enter the review token (ask the author for it), then reject one incident and return to `/` | Before unlocking, Accept and Reject are disabled. After: the status badge persists after reload; reviewed precision drops, precision against ground truth does not |
+| 8-9 | Under **Incidents**, press **Generate review token**, then reject one incident with the six characters the page shows and return to `/` | The token is shown once with its single-use, ten-minute expiry, and the row forms are prefilled with it. The same token a second time is refused. The status badge persists after reload; reviewed precision drops, precision against ground truth does not |
 | 9-10 | Press **Inject and score** | A new run with new faults and a recomputed score. Do this a few times: it must never error |
 
 ## 3. Claims and where to verify them
@@ -36,7 +36,7 @@ Use the live instance at <http://13.207.170.126:8078/> or run it locally (README
 | Precision, recall and delay are computed, not typed | `app/scoring.py`, stored in `scores`, read by `/` |
 | Why faults != detections | The note under the score tiles on a run page, with this run's counts; the per-fault table lists every detection beside its fault |
 | The mean delay is not slow detection | The tile is labelled stale-weighted and shows the mean without STALE_FEED; per-rule delays are under the tiles |
-| Review actions are gated | `POST /incidents/3/rejected` with no token returns 403; with `X-Review-Token` it returns 303 |
+| Review actions are gated | `POST /incidents/3/rejected` with no token returns 403; with a freshly minted token, 303; with the same token again, 409. A token minted for another run returns 404 |
 | The clean run really is clean | Replay of the recording: 0 incidents; the number is on the dashboard |
 | The score is honest about extra detections | A stale or reorder fault also leaves an id gap; the per-fault table lists it beside the fault |
 | Indexes are used | See section 5 |
@@ -77,7 +77,7 @@ Stated so you do not have to find them.
 - **Only the live path uses the database to decide duplicates.** Replays use an in-memory set because the brief's `trades` table has no run id (decisions #4). The two paths raise the same incident but are different code.
 - **No automated tests are committed.** The checks that were run are listed in `docs/ARCHITECTURE.md`; they were not kept.
 - **The REST fallback is not implemented**, though it is named in the brief (decisions #17).
-- **Authentication is minimal.** Accept and Reject need a shared token, but **Inject and score does not**, so anyone who can reach the dashboard can create runs. The token is sent over plain HTTP (no TLS), so anyone on the network path could read it.
+- **Authentication is minimal.** Accept and Reject need a token, but any visitor can mint one from the run page, which is the point of the demo: it limits one decision per token, it does not identify the reviewer or stop a visitor reviewing every row with enough clicks. **Inject and score does not need a token at all**, so anyone who can reach the dashboard can create runs. Tokens are sent over plain HTTP (no TLS), so anyone on the network path could read one.
 - **The incident table is capped at 500 rows** so the brief's indexes are used (decisions #12).
 - **Two precision figures on one tile** where the brief asked for a single number (decisions #15).
 - **Each restart adds a live run**, so the run list grows (decisions #14).
